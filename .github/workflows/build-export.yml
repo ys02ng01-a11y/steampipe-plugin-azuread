@@ -1,0 +1,73 @@
+name: Build steampipe_export_azuread
+
+# Builds the steampipe export binary (turbot/steampipe-export) for this plugin fork and publishes
+# it as a release asset, so consumers can download it instead of compiling the very large
+# msgraph-sdk-go dependency tree themselves.
+on:
+  workflow_dispatch:
+    inputs:
+      plugin_ref:
+        description: Branch, tag or SHA of this repo to build the plugin from
+        required: true
+        default: fix-new-field
+      release_tag:
+        description: Release tag to create (e.g. v1.11.1-cmda1)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.plugin_ref }}
+          path: plugin
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: plugin/go.mod
+          cache: false
+
+      - name: Clone steampipe-export
+        run: git clone --depth 1 https://github.com/turbot/steampipe-export.git steampipe-export
+
+      - name: Render and build
+        env:
+          # Static binary: it runs in a Debian 12 container, older than this runner's glibc.
+          CGO_ENABLED: "0"
+        run: |
+          set -eux
+          cd steampipe-export
+          rm -rf work && mkdir -p work
+          rsync -a --exclude='.git' . work/
+          cd work
+          go run -tags tool generate/generator.go templates . azuread v1.0.0
+          go mod edit -replace github.com/turbot/steampipe-plugin-azuread="$GITHUB_WORKSPACE/plugin"
+          go mod tidy
+          make -f out/Makefile build OUTPUT_DIR="$GITHUB_WORKSPACE/dist"
+
+      - name: Package
+        run: |
+          set -eux
+          cd dist
+          file steampipe_export_azuread
+          tar czf steampipe_export_azuread.linux_amd64.tar.gz steampipe_export_azuread
+          sha256sum steampipe_export_azuread.linux_amd64.tar.gz | tee steampipe_export_azuread.linux_amd64.tar.gz.sha256
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          gh release create "${{ inputs.release_tag }}" \
+            dist/steampipe_export_azuread.linux_amd64.tar.gz \
+            dist/steampipe_export_azuread.linux_amd64.tar.gz.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "steampipe_export_azuread ${{ inputs.release_tag }}" \
+            --notes "Export binary built from ${{ inputs.plugin_ref }} (steampipe-plugin-azuread v1.11.1 + msgraph-sdk-go v1.98.0) for the CMDA collector."
