@@ -33,7 +33,9 @@ jobs:
       - name: Bump and tidy
         run: |
           set -eux
-          go get github.com/microsoftgraph/msgraph-sdk-go@${{ inputs.version }}
+          # Only change the requirement itself; `go mod tidy` then raises just the minimums that
+          # the new version truly needs (unlike `go get`, which can pull in extra upgrades).
+          go mod edit -require=github.com/microsoftgraph/msgraph-sdk-go@${{ inputs.version }}
           go mod tidy
           git diff --stat
 
