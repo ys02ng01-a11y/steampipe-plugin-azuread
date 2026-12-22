@@ -1,0 +1,57 @@
+name: Bump msgraph-sdk-go on a branch
+
+# Runs `go get` + `go mod tidy` for msgraph-sdk-go on the given branch, checks that the plugin
+# still compiles, and pushes the resulting go.mod/go.sum as a commit.
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch to update (must already exist)
+        required: true
+      version:
+        description: msgraph-sdk-go version
+        required: true
+        default: v1.98.0
+
+permissions:
+  contents: write
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Bump and tidy
+        run: |
+          set -eux
+          go get github.com/microsoftgraph/msgraph-sdk-go@${{ inputs.version }}
+          go mod tidy
+          git diff --stat
+
+      - name: Build the plugin
+        run: go build ./...
+
+      - name: Commit and push
+        run: |
+          set -eux
+          git config user.name "SOL123"
+          git config user.email "SOL123@users.noreply.github.com"
+          git add go.mod go.sum
+          git commit -F - <<'EOF'
+          Bump msgraph-sdk-go to ${{ inputs.version }} so unknown Graph enum values no longer fail whole tables
+
+          msgraph-sdk-go v1.37.0 returns an error for any enum value it does not know, which
+          fails the whole table. For example azuread_conditional_access_policy fails with
+          "Unknown ConditionalAccessGrantControl value: riskRemediation" as soon as one policy
+          (e.g. the Microsoft-managed "Require risk remediation" policy) uses that grant control.
+          EOF
+          git push origin HEAD:${{ inputs.branch }}
